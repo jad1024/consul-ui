@@ -10,6 +10,8 @@ const state = {
   regMode: "form",
   bmMode: "single",
   bmRules: [],
+  bmMetaFilters: [{ key: "", mode: "exact", value: "" }],
+  bmMetaSets: [{ key: "", value: "" }],
   confirmCb: null,
 };
 
@@ -286,9 +288,12 @@ function setBmMode(mode) {
   state.bmMode = mode;
   $("bmSingle").style.display = mode === "single" ? "" : "none";
   $("bmMulti").style.display = mode === "multi" ? "" : "none";
+  $("bmMeta").style.display = mode === "meta" ? "" : "none";
   $("bmModeSingle").classList.toggle("primary", mode === "single");
   $("bmModeMulti").classList.toggle("primary", mode === "multi");
+  $("bmModeMeta").classList.toggle("primary", mode === "meta");
   if (mode === "multi" && !state.bmRules.length) addRuleRow();
+  if (mode === "meta") { renderMetaFilterRows(); renderMetaSetRows(); }
 }
 
 function addRuleRow(rule = {}) {
@@ -336,6 +341,55 @@ function genRulesByService() {
   toast("已按 " + state.bmRules.length + " 个服务名生成规则，请补充各规则 Meta Key / Value");
 }
 
+function renderMetaFilterRows() {
+  $("bmFilterRows").innerHTML = state.bmMetaFilters.map((f, i) => `
+    <tr>
+      <td><input class="input" style="width:100%" data-mf="${i}" data-field="key" value="${esc(f.key)}" placeholder="例如 env"></td>
+      <td>
+        <select class="select" style="width:100%" data-mf="${i}" data-field="mode">
+          <option value="exact" ${f.mode === "exact" ? "selected" : ""}>精确 =</option>
+          <option value="regex" ${f.mode === "regex" ? "selected" : ""}>正则 ~=</option>
+          <option value="exists" ${f.mode === "exists" ? "selected" : ""}>仅存在</option>
+        </select>
+      </td>
+      <td><input class="input" style="width:100%" data-mf="${i}" data-field="value" value="${esc(f.value)}" placeholder="例如 test" ${f.mode === "exists" ? "disabled" : ""}></td>
+      <td><button class="icon-btn" data-del-mf="${i}" title="删除条件">✕</button></td>
+    </tr>`).join("") || '<tr><td colspan="4" style="color:var(--muted);text-align:center">点击「＋ 添加筛选条件」开始</td></tr>';
+}
+
+function renderMetaSetRows() {
+  $("bmSetRows").innerHTML = state.bmMetaSets.map((s, i) => `
+    <tr>
+      <td><input class="input" style="width:100%" data-ms="${i}" data-field="key" value="${esc(s.key)}" placeholder="例如 env 或 idc"></td>
+      <td><input class="input" style="width:100%" data-ms="${i}" data-field="value" value="${esc(s.value)}" placeholder="新的值"></td>
+      <td><button class="icon-btn" data-del-ms="${i}" title="删除修改项">✕</button></td>
+    </tr>`).join("") || '<tr><td colspan="3" style="color:var(--muted);text-align:center">点击「＋ 添加修改项」开始</td></tr>';
+}
+
+function collectMetaMode() {
+  const filters = state.bmMetaFilters
+    .filter((f) => f.key.trim())
+    .map((f) => ({ key: f.key.trim(), mode: f.mode, value: f.mode === "exists" ? "" : f.value }));
+  const sets = state.bmMetaSets
+    .filter((s) => s.key.trim())
+    .map((s) => ({ key: s.key.trim(), value: s.value }));
+  if (!filters.length) throw new Error("请至少填写一个 Meta 筛选条件（Key 不能为空）");
+  if (filters.some((f) => f.mode !== "exists" && f.value === "")) throw new Error("筛选条件的 Meta Value 不能为空");
+  if (!sets.length) throw new Error("请至少填写一项要修改的 Meta（Key 不能为空）");
+  return {
+    meta_filters: filters,
+    meta_set: sets,
+    id_pattern: $("bmMetaIdPat").value.trim(),
+    service_pattern: $("bmMetaSvcPat").value.trim(),
+  };
+}
+
+function metaSummaryHtml(filters) {
+  return filters.map((f) =>
+    `<span class="mono">筛选 ${esc(f.filters.join(" 且 "))} → 设置 ${Object.entries(f.sets).map(([k, v]) => `${esc(k)}=${esc(v)}`).join("；")}（命中 ${f.matched}，待改 ${f.changes}）</span>`
+  ).join("");
+}
+
 function ruleSummaryHtml(rules) {
   return rules.map((r) =>
     `<span class="mono">ID=${esc(r.id_pattern || "*")} · Service=${esc(r.service_pattern || "*")} → ${esc(r.key)}=${esc(r.value)}（命中 ${r.matched}，待改 ${r.changes}）</span>`
@@ -347,9 +401,9 @@ async function previewBatch() {
   $("bmPreview").disabled = true;
   $("bmPreview").textContent = "查询中…";
   try {
-    const rules = collectRules();
+    const payload = state.bmMode === "meta" ? collectMetaMode() : { rules: collectRules() };
     const d = await api("/api/services/batch-meta", "POST", {
-      cluster: state.activeId, rules, dry_run: true,
+      cluster: state.activeId, ...payload, dry_run: true,
     });
     state.preview = d;
     $("bmExecute").disabled = d.to_change === 0;
@@ -362,8 +416,9 @@ async function previewBatch() {
       }).join("；");
       return `<span class="mono">${esc(p.id)} <span style="color:var(--muted)">(${esc(p.service)})</span> ${pairs}</span>`;
     }).join("");
+    const summaryHtml = d.meta_mode ? metaSummaryHtml(d.filters || []) : ruleSummaryHtml(d.rules || []);
     $("bmResult").innerHTML = `<div class="notice">匹配 <b>${d.matched}</b> 个服务，其中 <b>${d.to_change}</b> 个需要变更（已跳过值相同的服务）。</div>
-      <div class="result-box">${ruleSummaryHtml(d.rules)}</div>
+      <div class="result-box">${summaryHtml}</div>
       <div class="result-box">${list || '<span style="color:var(--muted)">无变更</span>'}${d.to_change > d.previews.length ? `<span class="mono">… 另有 ${d.to_change - d.previews.length} 条未展示</span>` : ""}</div>`;
   } catch (e) { toast(e.message, "err"); }
   finally {
@@ -374,19 +429,26 @@ async function previewBatch() {
 
 function executeBatch() {
   if (!state.preview || !state.preview.to_change) return;
-  const rules = collectRules();
+  let payload;
+  try {
+    payload = state.bmMode === "meta" ? collectMetaMode() : { rules: collectRules() };
+  } catch (e) { return toast(e.message, "err"); }
+  const summaryHtml = state.preview.meta_mode
+    ? metaSummaryHtml(state.preview.filters || [])
+    : ruleSummaryHtml(state.preview.rules || []);
   confirmDialog("确认批量修改 Meta",
-    `<p>将对 <b>${esc(activeCluster().name)}</b> 中 <b>${state.preview.matched}</b> 个服务应用以下规则：</p>
-     <div class="result-box">${ruleSummaryHtml(state.preview.rules)}</div>
+    `<p>将对 <b>${esc(activeCluster().name)}</b> 中 <b>${state.preview.matched}</b> 个服务应用以下修改：</p>
+     <div class="result-box">${summaryHtml}</div>
      <p style="color:var(--muted);font-size:11.5px">执行前会自动备份，不传 checks，原有健康检查保持不变。</p>`,
     async () => {
       try {
         const d = await api("/api/services/batch-meta", "POST", {
-          cluster: state.activeId, rules, dry_run: false,
+          cluster: state.activeId, ...payload, dry_run: false,
         });
         toast(`完成：更新 ${d.updated}/${d.matched} 个服务，备份 ${d.backup}`, d.failed.length ? "err" : "ok");
+        const doneSummary = d.meta_mode ? metaSummaryHtml(d.filters || []) : ruleSummaryHtml(d.rules || []);
         $("bmResult").innerHTML = `<div class="notice">已更新 <b>${d.updated}</b> / ${d.matched} 个服务。备份：<code>${esc(d.backup)}</code>${d.failed.length ? `<br>失败 ${d.failed.length} 个` : ""}</div>
-          <div class="result-box">${ruleSummaryHtml(d.rules)}</div>`;
+          <div class="result-box">${doneSummary}</div>`;
         $("bmExecute").disabled = true;
         await loadServices();
       } catch (e) { toast(e.message, "err"); }
@@ -466,6 +528,20 @@ document.addEventListener("click", (e) => {
   if (delRule) {
     state.bmRules.splice(Number(delRule.dataset.delRule), 1);
     renderRuleRows();
+    return;
+  }
+
+  const delMf = e.target.closest("[data-del-mf]");
+  if (delMf) {
+    state.bmMetaFilters.splice(Number(delMf.dataset.delMf), 1);
+    renderMetaFilterRows();
+    return;
+  }
+
+  const delMs = e.target.closest("[data-del-ms]");
+  if (delMs) {
+    state.bmMetaSets.splice(Number(delMs.dataset.delMs), 1);
+    renderMetaSetRows();
     return;
   }
 
@@ -598,12 +674,37 @@ $("rJsonSubmit").onclick = () => {
 
 $("bmModeSingle").onclick = () => setBmMode("single");
 $("bmModeMulti").onclick = () => setBmMode("multi");
+$("bmModeMeta").onclick = () => setBmMode("meta");
 $("bmAddRule").onclick = () => addRuleRow();
 $("bmGenByService").onclick = genRulesByService;
 $("bmRuleRows").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-rule]");
   if (!inp) return;
   state.bmRules[Number(inp.dataset.rule)][inp.dataset.field] = inp.value;
+});
+$("bmAddFilter").onclick = () => {
+  state.bmMetaFilters.push({ key: "", mode: "exact", value: "" });
+  renderMetaFilterRows();
+};
+$("bmAddSet").onclick = () => {
+  state.bmMetaSets.push({ key: "", value: "" });
+  renderMetaSetRows();
+};
+$("bmFilterRows").addEventListener("input", (e) => {
+  const inp = e.target.closest("[data-mf]");
+  if (!inp) return;
+  state.bmMetaFilters[Number(inp.dataset.mf)][inp.dataset.field] = inp.value;
+});
+$("bmFilterRows").addEventListener("change", (e) => {
+  const inp = e.target.closest("[data-mf]");
+  if (!inp || inp.dataset.field !== "mode") return;
+  state.bmMetaFilters[Number(inp.dataset.mf)].mode = inp.value;
+  renderMetaFilterRows();
+});
+$("bmSetRows").addEventListener("input", (e) => {
+  const inp = e.target.closest("[data-ms]");
+  if (!inp) return;
+  state.bmMetaSets[Number(inp.dataset.ms)][inp.dataset.field] = inp.value;
 });
 $("bmPreview").onclick = previewBatch;
 $("bmExecute").onclick = executeBatch;

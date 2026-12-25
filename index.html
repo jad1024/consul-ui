@@ -113,6 +113,7 @@
               <div class="toolbar">
                 <button class="btn sm primary" id="bmModeSingle">单条规则</button>
                 <button class="btn sm" id="bmModeMulti">按 Service 分组多规则</button>
+                <button class="btn sm" id="bmModeMeta">按 Meta 条件筛选修改</button>
               </div>
             </div>
             <div class="card-body">
@@ -154,6 +155,47 @@
                 <div class="toolbar" style="margin-top:10px">
                   <button class="btn sm" id="bmAddRule">＋ 添加规则</button>
                   <button class="btn sm" id="bmGenByService">按当前集群服务名生成规则</button>
+                </div>
+              </div>
+
+              <div id="bmMeta" style="display:none">
+                <div class="form-grid">
+                  <div class="field full">
+                    <label>筛选条件（Meta，所有条件取交集）</label>
+                    <div class="table-wrap" style="max-height:200px">
+                      <table>
+                        <thead><tr><th>Meta Key</th><th style="width:110px">匹配方式</th><th>Meta Value</th><th style="width:40px"></th></tr></thead>
+                        <tbody id="bmFilterRows"></tbody>
+                      </table>
+                    </div>
+                    <div class="toolbar" style="margin-top:8px">
+                      <button class="btn sm" id="bmAddFilter">＋ 添加筛选条件</button>
+                    </div>
+                  </div>
+                  <div class="field full">
+                    <label>修改为（对命中服务设置以下 Meta）</label>
+                    <div class="table-wrap" style="max-height:200px">
+                      <table>
+                        <thead><tr><th>Meta Key</th><th>Meta Value</th><th style="width:40px"></th></tr></thead>
+                        <tbody id="bmSetRows"></tbody>
+                      </table>
+                    </div>
+                    <div class="toolbar" style="margin-top:8px">
+                      <button class="btn sm" id="bmAddSet">＋ 添加修改项</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>服务 ID 正则（可选，进一步缩小范围）</label>
+                    <input class="input" id="bmMetaIdPat" placeholder="留空=不限">
+                  </div>
+                  <div class="field">
+                    <label>服务名 Service 正则（可选）</label>
+                    <input class="input" id="bmMetaSvcPat" placeholder="留空=不限">
+                  </div>
+                </div>
+                <div class="notice" style="margin-top:12px">
+                  例如筛选 <code>env=test</code> 后将 <code>env</code> 改为 <code>prod</code>；或仅筛选 <code>env=test</code>，将 <code>idc</code> 改为 <code>sh</code>。
+                  若只需修改原值等于特定值的服务，再加一条筛选条件（如 <code>idc=bj</code>）。支持精确、正则与「仅存在」三种匹配。
                 </div>
               </div>
 
@@ -333,6 +375,9 @@
         可填写「服务 ID 正则」与「服务名 Service 正则」，两者取交集，留空表示不限；至少填一个（全部请填 <code>.*</code>）。
         多规则模式可为不同 Service 一次设置不同 Meta。正则示例：<code>^10\.0\.</code> 匹配 10.0 网段，
         <code>^my-service$</code> 精确匹配服务名。</p>
+        <p><b style="color:var(--text)">3b. 按 Meta 条件筛选修改</b><br>
+        可填写一个或多个 Meta 筛选条件（精确 / 正则 / 仅存在，取交集），再指定要设置的新 Meta 值。
+        例如筛选 <code>env=test</code> 后将 <code>env</code> 改为 <code>prod</code>，或筛选 <code>env=test</code> 后将 <code>idc</code> 改为 <code>sh</code>。</p>
         <p><b style="color:var(--text)">4. 注册与注销</b><br>
         「注册新服务」支持表单或 JSON 模式，JSON 可直接使用 curl 的 <code>id/name/address/port/tags/meta/checks</code> 格式；
         覆盖已有 ID 前会自动备份。「批量注销」会一并删除关联健康检查，删除前同样自动备份。</p>

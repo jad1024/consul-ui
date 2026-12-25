@@ -320,71 +320,175 @@ def handle_api(method, parsed, body):
         log_op("deregister", cluster["id"], "deleted=%s backup=%s failed=%s" % (len(done), backup_name, len(failed)))
         return {"ok": not failed, "deleted": done, "failed": failed, "backup": backup_name}
 
-    # ---- batch meta update (supports ID regex + Service regex + multi-rules) ----
+    # ---- batch meta update (ID/Service rules OR Meta-filter based) ----
     if path == "/api/services/batch-meta" and method == "POST":
         cluster = get_cluster(body.get("cluster"))
         dry_run = bool(body.get("dry_run", False))
-        rules = body.get("rules")
-        if rules is None:
-            rules = [{
-                "id_pattern": body.get("pattern", ""),
-                "service_pattern": body.get("service_pattern", ""),
-                "key": body.get("key", ""),
-                "value": body.get("value"),
-            }]
-        if not isinstance(rules, list) or not rules:
-            raise ApiError(400, "请至少提供一条规则")
+        services = consul_req(cluster, "GET", "/v1/agent/services")
+        checks = consul_req(cluster, "GET", "/v1/agent/checks")
+        meta_filters = body.get("meta_filters")
+        meta_set = body.get("meta_set")
 
-        compiled = []
-        for idx, r in enumerate(rules, 1):
-            if not isinstance(r, dict):
-                raise ApiError(400, "第 %d 条规则格式无效" % idx)
-            id_pat = (r.get("id_pattern") or r.get("pattern") or "").strip()
-            svc_pat = (r.get("service_pattern") or "").strip()
-            key = (r.get("key") or "").strip()
-            value = r.get("value")
-            if not id_pat and not svc_pat:
-                raise ApiError(400, "第 %d 条规则：ID 与服务名匹配条件至少填一个（全部服务请填 .*）" % idx)
-            if not key or value is None:
-                raise ApiError(400, "第 %d 条规则：请填写 Meta 的 key 和 value" % idx)
+        if meta_filters is not None or meta_set is not None:
+            # ---- mode: filter services by Meta, then set Meta ----
+            if not isinstance(meta_filters, list) or not meta_filters:
+                raise ApiError(400, "请至少填写一个 Meta 筛选条件")
+            if not isinstance(meta_set, list) or not meta_set:
+                raise ApiError(400, "请至少填写一项要修改的 Meta")
+            compiled_filters = []
+            for idx, f in enumerate(meta_filters, 1):
+                if not isinstance(f, dict):
+                    raise ApiError(400, "第 %d 个筛选条件格式无效" % idx)
+                k = (f.get("key") or "").strip()
+                v = f.get("value")
+                mode = (f.get("mode") or "exact").strip()
+                if not k:
+                    raise ApiError(400, "第 %d 个筛选条件缺少 Meta Key" % idx)
+                if mode not in ("exact", "regex", "exists"):
+                    raise ApiError(400, "第 %d 个筛选条件的匹配方式无效" % idx)
+                if mode != "exists" and v is None:
+                    raise ApiError(400, "第 %d 个筛选条件缺少 Meta Value" % idx)
+                rx = None
+                if mode == "regex":
+                    try:
+                        rx = re.compile(str(v))
+                    except re.error as e:
+                        raise ApiError(400, "第 %d 个筛选条件正则无效: %s" % (idx, e))
+                compiled_filters.append((k, v, mode, rx))
+            sets = []
+            for idx, s in enumerate(meta_set, 1):
+                if not isinstance(s, dict):
+                    raise ApiError(400, "第 %d 项修改格式无效" % idx)
+                k = (s.get("key") or "").strip()
+                v = s.get("value")
+                if not k or v is None:
+                    raise ApiError(400, "第 %d 项修改缺少 Meta Key 或 Value" % idx)
+                sets.append((k, v))
+            id_pat = (body.get("id_pattern") or "").strip()
+            svc_pat = (body.get("service_pattern") or "").strip()
             try:
                 id_rx = re.compile(id_pat) if id_pat else None
                 svc_rx = re.compile(svc_pat) if svc_pat else None
             except re.error as e:
-                raise ApiError(400, "第 %d 条规则正则表达式无效: %s" % (idx, e))
-            compiled.append((id_rx, svc_rx, key, value, id_pat, svc_pat))
+                raise ApiError(400, "ID / Service 正则无效: %s" % e)
 
-        services = consul_req(cluster, "GET", "/v1/agent/services")
-        checks = consul_req(cluster, "GET", "/v1/agent/checks")
-        planned = {}
-        matched_all = set()
-        rule_summary = []
-        for id_rx, svc_rx, key, value, id_pat, svc_pat in compiled:
-            matched_ids = []
-            changes = 0
+            matched_all, planned = set(), {}
             for sid, s in services.items():
                 if id_rx and not id_rx.search(sid):
                     continue
                 if svc_rx and not svc_rx.search(s.get("Service", "")):
                     continue
-                matched_ids.append(sid)
+                meta = s.get("Meta") or {}
+                ok_filter = True
+                for k, v, mode, rx in compiled_filters:
+                    if mode == "exists":
+                        if k not in meta:
+                            ok_filter = False
+                            break
+                    elif mode == "regex":
+                        if rx is None or not rx.search(str(meta.get(k, ""))):
+                            ok_filter = False
+                            break
+                    elif str(meta.get(k)) != str(v):
+                        ok_filter = False
+                        break
+                if not ok_filter:
+                    continue
                 matched_all.add(sid)
-                if (s.get("Meta") or {}).get(key) != value:
-                    planned.setdefault(sid, {})[key] = value
-                    changes += 1
-            rule_summary.append({
-                "id_pattern": id_pat, "service_pattern": svc_pat, "key": key, "value": value,
-                "matched": len(matched_ids), "changes": changes,
-            })
+                kv = {k: v for k, v in sets if meta.get(k) != v}
+                if kv:
+                    planned[sid] = kv
+
+            def fmt_filter(f):
+                k, v, mode, _ = f
+                if mode == "exists":
+                    return "%s 存在" % k
+                if mode == "regex":
+                    return "%s ~= %s" % (k, v)
+                return "%s = %s" % (k, v)
+
+            filter_desc = " 且 ".join(fmt_filter(f) for f in compiled_filters)
+            set_desc = "; ".join("%s=%s" % (k, v) for k, v in sets)
+            log_desc = "filters=[%s] set=[%s] matched=%d" % (filter_desc, set_desc, len(matched_all))
+            extra = {
+                "meta_mode": True,
+                "filters": [{
+                    "filters": [fmt_filter(f) for f in compiled_filters],
+                    "sets": {k: v for k, v in sets},
+                    "matched": len(matched_all),
+                    "changes": len(planned),
+                }],
+            }
+            log_action = "batch_meta_by_meta"
+        else:
+            # ---- mode: ID / Service regex rules ----
+            rules = body.get("rules")
+            if rules is None:
+                rules = [{
+                    "id_pattern": body.get("pattern", ""),
+                    "service_pattern": body.get("service_pattern", ""),
+                    "key": body.get("key", ""),
+                    "value": body.get("value"),
+                }]
+            if not isinstance(rules, list) or not rules:
+                raise ApiError(400, "请至少提供一条规则")
+
+            compiled = []
+            for idx, r in enumerate(rules, 1):
+                if not isinstance(r, dict):
+                    raise ApiError(400, "第 %d 条规则格式无效" % idx)
+                id_pat = (r.get("id_pattern") or r.get("pattern") or "").strip()
+                svc_pat = (r.get("service_pattern") or "").strip()
+                key = (r.get("key") or "").strip()
+                value = r.get("value")
+                if not id_pat and not svc_pat:
+                    raise ApiError(400, "第 %d 条规则：ID 与服务名匹配条件至少填一个（全部服务请填 .*）" % idx)
+                if not key or value is None:
+                    raise ApiError(400, "第 %d 条规则：请填写 Meta 的 key 和 value" % idx)
+                try:
+                    id_rx = re.compile(id_pat) if id_pat else None
+                    svc_rx = re.compile(svc_pat) if svc_pat else None
+                except re.error as e:
+                    raise ApiError(400, "第 %d 条规则正则表达式无效: %s" % (idx, e))
+                compiled.append((id_rx, svc_rx, key, value, id_pat, svc_pat))
+
+            planned = {}
+            matched_all = set()
+            rule_summary = []
+            for id_rx, svc_rx, key, value, id_pat, svc_pat in compiled:
+                matched_ids = []
+                changes = 0
+                for sid, s in services.items():
+                    if id_rx and not id_rx.search(sid):
+                        continue
+                    if svc_rx and not svc_rx.search(s.get("Service", "")):
+                        continue
+                    matched_ids.append(sid)
+                    matched_all.add(sid)
+                    if (s.get("Meta") or {}).get(key) != value:
+                        planned.setdefault(sid, {})[key] = value
+                        changes += 1
+                rule_summary.append({
+                    "id_pattern": id_pat, "service_pattern": svc_pat, "key": key, "value": value,
+                    "matched": len(matched_ids), "changes": changes,
+                })
+            log_desc = "; ".join(
+                "id=%s svc=%s -> %s=%s (hit=%d)" % (r["id_pattern"] or "*", r["service_pattern"] or "*",
+                                                    r["key"], r["value"], r["matched"])
+                for r in rule_summary
+            )
+            extra = {"rules": rule_summary}
+            log_action = "batch_meta"
+
         previews = [
             {"id": sid, "service": services[sid]["Service"], "changes": planned[sid]}
             for sid in sorted(planned)
         ]
         if dry_run:
-            return {
+            return dict({
                 "dry_run": True, "matched": len(matched_all), "to_change": len(previews),
-                "previews": previews[:200], "rules": rule_summary,
-            }
+                "previews": previews[:200],
+            }, **extra)
         backup_name = make_backup(cluster, services, checks, "before-batch-meta")
         ok, failed = 0, []
         for sid, kv in planned.items():
@@ -397,20 +501,15 @@ def handle_api(method, parsed, body):
                 ok += 1
             except Exception as e:
                 failed.append({"id": sid, "error": str(e)})
-        desc = "; ".join(
-            "id=%s svc=%s -> %s=%s (hit=%d)" % (r["id_pattern"] or "*", r["service_pattern"] or "*",
-                                                r["key"], r["value"], r["matched"])
-            for r in rule_summary
-        )
         log_op(
-            "batch_meta", cluster["id"],
-            "rules=[%s] changed=%d/%d backup=%s" % (desc, ok, len(matched_all), backup_name),
+            log_action, cluster["id"],
+            "%s changed=%d/%d backup=%s" % (log_desc, ok, len(matched_all), backup_name),
             "ok" if not failed else "partial",
         )
-        return {
+        return dict({
             "dry_run": False, "matched": len(matched_all), "updated": ok,
-            "failed": failed, "backup": backup_name, "rules": rule_summary,
-        }
+            "failed": failed, "backup": backup_name,
+        }, **extra)
 
     # ---- backups & restore ----
     if path == "/api/backups" and method == "GET":
