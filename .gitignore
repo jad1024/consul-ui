@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.pyo
+consul_clusters.json
+ops.log
+backups/
+data/
+.DS_Store
