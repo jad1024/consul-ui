@@ -23,13 +23,13 @@ BACKUP_DIR = os.path.join(DATA_DIR, "backups")
 LOG_FILE = os.path.join(DATA_DIR, "ops.log")
 PORT = int(os.environ.get("CONSUL_UI_PORT", "8765"))
 HOST = os.environ.get("CONSUL_UI_HOST", "127.0.0.1")
-DEFAULT_URL = os.environ.get("CONSUL_UI_DEFAULT_URL", "http://192.168.2.172:8500")
+DEFAULT_URL = os.environ.get("CONSUL_UI_DEFAULT_URL", "http://127.0.0.1:8500")
 LOCK = threading.Lock()
 
 DEFAULT_CLUSTERS = [
     {
-        "id": "nanjing-test",
-        "name": "南京测试 Consul",
+        "id": "default",
+        "name": "默认 Consul",
         "url": DEFAULT_URL,
         "token": "",
     }
@@ -249,9 +249,7 @@ def handle_api(method, parsed, body):
                 status = "passing"
             row = dict(s)
             row["check_status"] = status
-            row["check_count"] = len(cs)
             row["check_output"] = cs[0].get("Output", "") if cs else ""
-            row["check_name"] = cs[0].get("Name", "") if cs else ""
             rows.append(row)
         rows.sort(key=lambda r: r["ID"])
         stats = {
@@ -261,7 +259,6 @@ def handle_api(method, parsed, body):
             "warning": sum(1 for r in rows if r["check_status"] == "warning"),
             "none": sum(1 for r in rows if r["check_status"] == "none"),
             "checks": len(checks),
-            "with_direction": sum(1 for r in rows if (r.get("Meta") or {}).get("direction")),
         }
         return {"cluster": cluster, "services": rows, "checks": checks, "stats": stats}
 

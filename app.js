@@ -159,11 +159,9 @@ function filteredRows() {
   const q = $("fSearch").value.trim().toLowerCase();
   const name = $("fName").value;
   const status = $("fStatus").value;
-  const onlyDir = $("fDirection").checked;
   return state.rows.filter((r) => {
     if (name && r.Service !== name) return false;
     if (status && r.check_status !== status) return false;
-    if (onlyDir && !(r.Meta || {}).direction) return false;
     if (q) {
       const hay = [r.ID, r.Service, r.Address, ...(r.Tags || []),
         ...Object.entries(r.Meta || {}).map(([k, v]) => `${k}=${v}`)].join(" ").toLowerCase();
@@ -180,7 +178,7 @@ function renderTable() {
     const meta = Object.entries(r.Meta || {});
     const tags = (r.Tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("");
     const metaHtml = meta.map(([k, v]) =>
-      `<span class="meta-pair ${k === "direction" ? "highlight" : ""}">${esc(k)}=${esc(v)}</span>`).join("");
+      `<span class="meta-pair">${esc(k)}=${esc(v)}</span>`).join("");
     const statusText = { passing: "passing", critical: "critical", warning: "warning", none: "无检查" }[r.check_status];
     return `<tr class="${state.selected.has(r.ID) ? "selected" : ""}" data-id="${esc(r.ID)}">
       <td><input type="checkbox" class="checkbox row-chk" data-id="${esc(r.ID)}" ${state.selected.has(r.ID) ? "checked" : ""}></td>
@@ -297,7 +295,7 @@ function addRuleRow(rule = {}) {
   state.bmRules.push({
     id_pattern: rule.id_pattern || "",
     service_pattern: rule.service_pattern || "",
-    key: rule.key ?? "direction",
+    key: rule.key ?? "",
     value: rule.value ?? "",
   });
   renderRuleRows();
@@ -307,7 +305,7 @@ function renderRuleRows() {
   $("bmRuleRows").innerHTML = state.bmRules.map((r, i) => `
     <tr>
       <td><input class="input" style="width:100%" data-rule="${i}" data-field="id_pattern" value="${esc(r.id_pattern)}" placeholder="留空=不限"></td>
-      <td><input class="input" style="width:100%" data-rule="${i}" data-field="service_pattern" value="${esc(r.service_pattern)}" placeholder="^node_export$"></td>
+      <td><input class="input" style="width:100%" data-rule="${i}" data-field="service_pattern" value="${esc(r.service_pattern)}" placeholder="留空=不限"></td>
       <td><input class="input" style="width:100%" data-rule="${i}" data-field="key" value="${esc(r.key)}"></td>
       <td><input class="input" style="width:100%" data-rule="${i}" data-field="value" value="${esc(r.value)}"></td>
       <td><button class="icon-btn" data-del-rule="${i}" title="删除规则">✕</button></td>
@@ -327,19 +325,15 @@ function collectRules() {
 }
 
 function genRulesByService() {
-  const groups = {};
-  state.rows.forEach((r) => { (groups[r.Service] = groups[r.Service] || []).push(r); });
-  state.bmRules = serviceNames().map((n) => {
-    const withDir = (groups[n] || []).find((r) => (r.Meta || {}).direction);
-    return {
-      id_pattern: "",
-      service_pattern: "^" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$",
-      key: "direction",
-      value: withDir ? withDir.Meta.direction : "",
-    };
-  });
+  const key = $("bmKey").value.trim();
+  state.bmRules = serviceNames().map((n) => ({
+    id_pattern: "",
+    service_pattern: "^" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$",
+    key,
+    value: "",
+  }));
   renderRuleRows();
-  toast("已按 " + state.bmRules.length + " 个服务名生成规则，请补充各规则 Value");
+  toast("已按 " + state.bmRules.length + " 个服务名生成规则，请补充各规则 Meta Key / Value");
 }
 
 function ruleSummaryHtml(rules) {
@@ -453,9 +447,6 @@ document.addEventListener("click", (e) => {
   const goto = e.target.closest("[data-goto]");
   if (goto) { switchTab(goto.dataset.goto); return; }
 
-  const pat = e.target.closest("[data-pat]");
-  if (pat) { $("bmPattern").value = pat.dataset.pat; return; }
-
   const spat = e.target.closest("[data-spat]");
   if (spat) {
     const name = spat.dataset.spat;
@@ -555,7 +546,7 @@ $("btnCopyDetail").onclick = async () => {
   catch { $("detailJson").select(); document.execCommand("copy"); toast("已复制", "ok"); }
 };
 
-["fSearch", "fName", "fStatus", "fDirection"].forEach((id) => {
+["fSearch", "fName", "fStatus"].forEach((id) => {
   $(id).addEventListener("input", renderTable);
   $(id).addEventListener("change", renderTable);
 });

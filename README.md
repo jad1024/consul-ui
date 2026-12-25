@@ -20,7 +20,7 @@ python server.py
 # 默认 http://127.0.0.1:8765
 ```
 
-环境变量：`CONSUL_UI_HOST`（默认 `127.0.0.1`）、`CONSUL_UI_PORT`（默认 `8765`）、`CONSUL_UI_DEFAULT_URL`（默认 `http://192.168.2.172:8500`）、`CONSUL_UI_DATA_DIR`（默认程序所在目录，数据文件存放位置）。
+环境变量：`CONSUL_UI_HOST`（默认 `127.0.0.1`）、`CONSUL_UI_PORT`（默认 `8765`）、`CONSUL_UI_DEFAULT_URL`（默认 `http://127.0.0.1:8500`）、`CONSUL_UI_DATA_DIR`（默认程序所在目录，数据文件存放位置）。
 
 首次启动会自动生成 `consul_clusters.json`，可在界面中维护集群配置。
 

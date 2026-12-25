@@ -35,8 +35,8 @@
         <button class="btn" id="btnHelp">? 使用说明</button>
       </div>
       <div style="margin-top:auto;padding:10px 6px;color:var(--muted);font-size:10.5px;line-height:1.6">
-        本机代理 <code>127.0.0.1</code><br>
-        所有操作经本地转发到 Consul，不经过公网。
+        后端代理转发<br>
+        浏览器不直连 Consul，避免跨域并集中管理访问配置。
       </div>
     </aside>
 
@@ -74,9 +74,6 @@
                 <option value="warning">warning</option>
                 <option value="none">无检查</option>
               </select>
-              <label style="font-size:11.5px;display:flex;align-items:center;gap:4px;color:var(--muted)">
-                <input type="checkbox" class="checkbox" id="fDirection"> 仅内网机器
-              </label>
             </div>
           </div>
           <div class="card-head" style="border-top:1px solid var(--border);background:var(--panel-soft);padding:8px 16px">
@@ -123,31 +120,24 @@
                 <div class="form-grid">
                   <div class="field full">
                     <label>服务 ID 匹配（正则，留空=不限）</label>
-                    <input class="input" id="bmPattern" value="^192\.168\.1\.">
-                    <div class="preset-row">
-                      <button class="preset" data-pat="^192\.168\.1\.">192.168.1.*</button>
-                      <button class="preset" data-pat="^192\.168\.2\.">192.168.2.*</button>
-                      <button class="preset" data-pat="^192\.168\.">全部 192.168.*</button>
-                      <button class="preset" data-pat=".*">全部 ID</button>
-                    </div>
+                    <input class="input" id="bmPattern" placeholder="留空=不限，支持正则">
                   </div>
                   <div class="field full">
                     <label>服务名 Service 匹配（正则，留空=不限）</label>
-                    <input class="input" id="bmServicePattern" placeholder="例如 ^node_export$ 或 process_export">
+                    <input class="input" id="bmServicePattern" placeholder="留空=不限，支持正则">
                     <div class="preset-row" id="bmServicePresets"></div>
                   </div>
                   <div class="field">
                     <label>Meta Key</label>
-                    <input class="input" id="bmKey" value="direction">
+                    <input class="input" id="bmKey" placeholder="例如 env">
                   </div>
                   <div class="field">
                     <label>Meta Value</label>
-                    <input class="input" id="bmValue" value="内网机器">
+                    <input class="input" id="bmValue" placeholder="例如 prod">
                   </div>
                 </div>
                 <div class="notice" style="margin-top:12px">
                   ID 与服务名条件同时填写时取<b>交集</b>；至少填一个条件（不限请填 <code>.*</code>）。
-                  这样既可按 IP 网段匹配，也可按 <code>node_export</code> 等服务名匹配英文关键字 ID。
                 </div>
               </div>
 
@@ -195,23 +185,23 @@
               <div class="form-grid">
                 <div class="field">
                   <label>服务 ID *</label>
-                  <input class="input" id="rId" placeholder="192.168.1.89_java">
+                  <input class="input" id="rId" placeholder="例如 10.0.0.1_app">
                 </div>
                 <div class="field">
                   <label>服务名 Name *</label>
-                  <input class="input" id="rName" placeholder="process_export">
+                  <input class="input" id="rName" placeholder="例如 my-service">
                 </div>
                 <div class="field">
                   <label>Address</label>
-                  <input class="input" id="rAddress" placeholder="192.168.1.89">
+                  <input class="input" id="rAddress" placeholder="例如 10.0.0.1">
                 </div>
                 <div class="field">
                   <label>Port</label>
-                  <input class="input" id="rPort" type="number" placeholder="9256">
+                  <input class="input" id="rPort" type="number" placeholder="例如 8080">
                 </div>
                 <div class="field">
                   <label>Tags（逗号分隔）</label>
-                  <input class="input" id="rTags" placeholder="process_export">
+                  <input class="input" id="rTags" placeholder="例如 web, prod">
                 </div>
                 <div class="field">
                   <label>EnableTagOverride</label>
@@ -219,12 +209,12 @@
                 </div>
                 <div class="field full">
                   <label>Meta（每行 <code>key=value</code>）</label>
-                  <textarea class="textarea" id="rMeta" rows="3" placeholder="idc=南京&#10;env=测试&#10;direction=内网机器"></textarea>
+                  <textarea class="textarea" id="rMeta" rows="3" placeholder="env=prod&#10;idc=beijing"></textarea>
                 </div>
                 <div class="section-label">健康检查（可选）</div>
                 <div class="field full">
                   <label>HTTP URL</label>
-                  <input class="input" id="rHttp" placeholder="http://192.168.1.89:9256/metrics">
+                  <input class="input" id="rHttp" placeholder="http://10.0.0.1:8080/health">
                 </div>
                 <div class="field">
                   <label>Interval</label>
@@ -245,14 +235,14 @@
             </div>
             <div id="regJson" style="display:none">
               <textarea class="textarea" id="rJsonText" rows="16">{
-  "id": "192.168.1.89_java",
-  "name": "process_export",
-  "address": "192.168.1.89",
-  "port": 9256,
-  "tags": ["process_export"],
-  "meta": {"idc": "南京", "env": "测试", "direction": "内网机器"},
+  "id": "my-service-01",
+  "name": "my-service",
+  "address": "10.0.0.1",
+  "port": 8080,
+  "tags": ["web"],
+  "meta": {"env": "prod"},
   "checks": [
-    {"http": "http://192.168.1.89:9256/metrics", "interval": "5s"}
+    {"http": "http://10.0.0.1:8080/health", "interval": "10s"}
   ]
 }</textarea>
               <div class="form-actions">
@@ -289,8 +279,8 @@
       <div class="modal-head"><span class="modal-title" id="clusterModalTitle">添加 Consul 集群</span><button class="close" data-close="clusterModal">×</button></div>
       <div class="modal-body">
         <div class="form-grid" style="grid-template-columns:1fr">
-          <div class="field"><label>显示名称</label><input class="input" id="cName" placeholder="南京测试 Consul"></div>
-          <div class="field"><label>API 地址（不含 /v1）</label><input class="input" id="cUrl" placeholder="http://192.168.2.172:8500"></div>
+          <div class="field"><label>显示名称</label><input class="input" id="cName" placeholder="例如 生产环境 Consul"></div>
+          <div class="field"><label>API 地址（不含 /v1）</label><input class="input" id="cUrl" placeholder="http://127.0.0.1:8500"></div>
           <div class="field"><label>ACL Token（可选）</label><input class="input" id="cToken" placeholder="留空表示不需要认证"></div>
         </div>
         <div class="form-actions">
@@ -341,8 +331,8 @@
         本工具先读取完整服务定义、合并 Meta 后重新提交，且<b>不传 checks</b>，因此原有健康检查完整保留。执行前自动创建集群快照备份。</p>
         <p><b style="color:var(--text)">3. 按 Service 区分（ID 不一定是 IP）</b><br>
         可填写「服务 ID 正则」与「服务名 Service 正则」，两者取交集，留空表示不限；至少填一个（全部请填 <code>.*</code>）。
-        多规则模式可为不同 Service 一次设置不同 Meta。匹配 <code>192.168.1.x</code> 但排除 <code>192.168.11.x</code> 用 <code>^192\.168\.1\.</code>；
-        精确匹配服务名用 <code>^node_export$</code>。</p>
+        多规则模式可为不同 Service 一次设置不同 Meta。正则示例：<code>^10\.0\.</code> 匹配 10.0 网段，
+        <code>^my-service$</code> 精确匹配服务名。</p>
         <p><b style="color:var(--text)">4. 注册与注销</b><br>
         「注册新服务」支持表单或 JSON 模式，JSON 可直接使用 curl 的 <code>id/name/address/port/tags/meta/checks</code> 格式；
         覆盖已有 ID 前会自动备份。「批量注销」会一并删除关联健康检查，删除前同样自动备份。</p>
