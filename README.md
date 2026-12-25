@@ -20,7 +20,7 @@ python server.py
 # 默认 http://127.0.0.1:8765
 ```
 
-环境变量：`CONSUL_UI_HOST`（默认 `127.0.0.1`）、`CONSUL_UI_PORT`（默认 `8765`）、`CONSUL_UI_DEFAULT_URL`（默认 `http://192.168.2.172:8500`）。
+环境变量：`CONSUL_UI_HOST`（默认 `127.0.0.1`）、`CONSUL_UI_PORT`（默认 `8765`）、`CONSUL_UI_DEFAULT_URL`（默认 `http://192.168.2.172:8500`）、`CONSUL_UI_DATA_DIR`（默认程序所在目录，数据文件存放位置）。
 
 首次启动会自动生成 `consul_clusters.json`，可在界面中维护集群配置。
 
@@ -30,7 +30,7 @@ python server.py
 docker compose up -d --build
 ```
 
-默认使用 `host` 网络监听 `0.0.0.0:8765`，容器内可直连 `127.0.0.1:8500` 的 Consul。持久化目录：
+默认使用 `host` 网络监听 `0.0.0.0:8765`，容器内可直连 `127.0.0.1:8500` 的 Consul。只需挂载宿主 `./data` 目录到容器 `/app/data`，**无需提前创建任何文件**（Docker 自动创建单文件挂载时会生成目录，导致 `[Errno 21] Is a directory`）。持久化内容：
 
 - `./data/consul_clusters.json`：集群配置
 - `./data/backups/`：变更前后服务快照

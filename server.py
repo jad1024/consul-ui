@@ -17,9 +17,10 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-CONFIG_FILE = os.path.join(ROOT, "consul_clusters.json")
-BACKUP_DIR = os.path.join(ROOT, "backups")
-LOG_FILE = os.path.join(ROOT, "ops.log")
+DATA_DIR = os.environ.get("CONSUL_UI_DATA_DIR", ROOT)
+CONFIG_FILE = os.path.join(DATA_DIR, "consul_clusters.json")
+BACKUP_DIR = os.path.join(DATA_DIR, "backups")
+LOG_FILE = os.path.join(DATA_DIR, "ops.log")
 PORT = int(os.environ.get("CONSUL_UI_PORT", "8765"))
 HOST = os.environ.get("CONSUL_UI_HOST", "127.0.0.1")
 DEFAULT_URL = os.environ.get("CONSUL_UI_DEFAULT_URL", "http://192.168.2.172:8500")
@@ -43,7 +44,21 @@ def stamp():
     return datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
+def ensure_data_layout():
+    """Create data dirs and clean up an empty directory left by bad file mounts."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    if os.path.isdir(CONFIG_FILE):
+        if not os.listdir(CONFIG_FILE):
+            os.rmdir(CONFIG_FILE)
+        else:
+            raise RuntimeError(
+                "配置路径是目录且非空: %s。请改用目录挂载 ./data:/app/data 并清理该目录。" % CONFIG_FILE
+            )
+
+
 def load_clusters():
+    ensure_data_layout()
     if not os.path.exists(CONFIG_FILE):
         save_clusters(DEFAULT_CLUSTERS)
         return list(DEFAULT_CLUSTERS)
@@ -56,6 +71,7 @@ def load_clusters():
 
 
 def save_clusters(clusters):
+    ensure_data_layout()
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         json.dump({"clusters": clusters}, f, ensure_ascii=False, indent=2)
 
@@ -511,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    os.makedirs(BACKUP_DIR, exist_ok=True)
+    ensure_data_layout()
     load_clusters()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print("Consul UI running at http://%s:%d" % (HOST, PORT), flush=True)

@@ -6,6 +6,5 @@ services:
     network_mode: host
     restart: unless-stopped
     volumes:
-      - ./data/consul_clusters.json:/app/consul_clusters.json
-      - ./data/backups:/app/backups
-      - ./data/ops.log:/app/ops.log
+      # 挂载整个数据目录，无需提前创建 consul_clusters.json / ops.log 等文件
+      - ./data:/app/data
