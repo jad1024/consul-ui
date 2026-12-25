@@ -328,12 +328,15 @@ def handle_api(method, parsed, body):
         checks = consul_req(cluster, "GET", "/v1/agent/checks")
         meta_filters = body.get("meta_filters")
         meta_set = body.get("meta_set")
+        trim_existing = bool(body.get("trim_existing", False))
 
-        if meta_filters is not None or meta_set is not None:
-            # ---- mode: filter services by Meta, then set Meta ----
-            if not isinstance(meta_filters, list) or not meta_filters:
+        if meta_filters is not None or meta_set is not None or trim_existing:
+            # ---- mode: filter services by Meta, then set Meta / trim spaces ----
+            meta_filters = meta_filters or []
+            meta_set = meta_set or []
+            if not meta_filters and not trim_existing:
                 raise ApiError(400, "请至少填写一个 Meta 筛选条件")
-            if not isinstance(meta_set, list) or not meta_set:
+            if not meta_set and not trim_existing:
                 raise ApiError(400, "请至少填写一项要修改的 Meta")
             compiled_filters = []
             for idx, f in enumerate(meta_filters, 1):
@@ -363,7 +366,8 @@ def handle_api(method, parsed, body):
                 v = s.get("value")
                 if not k or v is None:
                     raise ApiError(400, "第 %d 项修改缺少 Meta Key 或 Value" % idx)
-                sets.append((k, v))
+                # 去除粘贴/输入时带入的首尾空格，避免写入 " test" 这类值
+                sets.append((k, str(v).strip()))
             id_pat = (body.get("id_pattern") or "").strip()
             svc_pat = (body.get("service_pattern") or "").strip()
             try:
@@ -395,7 +399,19 @@ def handle_api(method, parsed, body):
                 if not ok_filter:
                     continue
                 matched_all.add(sid)
-                kv = {k: v for k, v in sets if meta.get(k) != v}
+                kv = {}
+                for k, v in sets:
+                    if meta.get(k) != v:
+                        kv[k] = v
+                if trim_existing:
+                    for k, v in meta.items():
+                        nk = str(k).strip()
+                        nv = str(v).strip() if v is not None else v
+                        if nk != k or nv != v:
+                            if nk:
+                                kv[nk] = nv
+                            else:
+                                kv.pop(k, None)
                 if kv:
                     planned[sid] = kv
 
@@ -407,14 +423,17 @@ def handle_api(method, parsed, body):
                     return "%s ~= %s" % (k, v)
                 return "%s = %s" % (k, v)
 
-            filter_desc = " 且 ".join(fmt_filter(f) for f in compiled_filters)
+            filter_desc = " 且 ".join(fmt_filter(f) for f in compiled_filters) or "全部"
             set_desc = "; ".join("%s=%s" % (k, v) for k, v in sets)
+            if trim_existing:
+                set_desc = (set_desc + "; " if set_desc else "") + "清理首尾空格"
             log_desc = "filters=[%s] set=[%s] matched=%d" % (filter_desc, set_desc, len(matched_all))
             extra = {
                 "meta_mode": True,
                 "filters": [{
                     "filters": [fmt_filter(f) for f in compiled_filters],
                     "sets": {k: v for k, v in sets},
+                    "trim_existing": trim_existing,
                     "matched": len(matched_all),
                     "changes": len(planned),
                 }],
@@ -445,6 +464,7 @@ def handle_api(method, parsed, body):
                     raise ApiError(400, "第 %d 条规则：ID 与服务名匹配条件至少填一个（全部服务请填 .*）" % idx)
                 if not key or value is None:
                     raise ApiError(400, "第 %d 条规则：请填写 Meta 的 key 和 value" % idx)
+                value = str(value).strip()
                 try:
                     id_rx = re.compile(id_pat) if id_pat else None
                     svc_rx = re.compile(svc_pat) if svc_pat else None

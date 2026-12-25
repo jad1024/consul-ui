@@ -170,6 +170,7 @@
                     </div>
                     <div class="toolbar" style="margin-top:8px">
                       <button class="btn sm" id="bmAddFilter">＋ 添加筛选条件</button>
+                      <button class="btn sm" id="bmTrimSpaces" title="清理命中服务所有 Meta key/value 的首尾空格">清理已有 Meta 首尾空格</button>
                     </div>
                   </div>
                   <div class="field full">
@@ -196,6 +197,7 @@
                 <div class="notice" style="margin-top:12px">
                   例如筛选 <code>env=test</code> 后将 <code>env</code> 改为 <code>prod</code>；或仅筛选 <code>env=test</code>，将 <code>idc</code> 改为 <code>sh</code>。
                   若只需修改原值等于特定值的服务，再加一条筛选条件（如 <code>idc=bj</code>）。支持精确、正则与「仅存在」三种匹配。
+                  写入的 Meta Key / Value 会自动去除首尾空格；如已有服务存了带空格的值，可点「清理已有 Meta 首尾空格」（不填筛选条件时扫描全部服务）。
                 </div>
               </div>
 

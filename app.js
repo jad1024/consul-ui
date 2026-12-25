@@ -9,6 +9,7 @@ const state = {
   editingId: null,
   regMode: "form",
   bmMode: "single",
+  bmTrimMode: false,
   bmRules: [],
   bmMetaFilters: [{ key: "", mode: "exact", value: "" }],
   bmMetaSets: [{ key: "", value: "" }],
@@ -286,6 +287,7 @@ function deleteServices(ids) {
 /* ---------- batch meta ---------- */
 function setBmMode(mode) {
   state.bmMode = mode;
+  state.bmTrimMode = false;
   $("bmSingle").style.display = mode === "single" ? "" : "none";
   $("bmMulti").style.display = mode === "multi" ? "" : "none";
   $("bmMeta").style.display = mode === "meta" ? "" : "none";
@@ -323,10 +325,14 @@ function collectRules() {
       id_pattern: $("bmPattern").value.trim(),
       service_pattern: $("bmServicePattern").value.trim(),
       key: $("bmKey").value.trim(),
-      value: $("bmValue").value,
+      value: $("bmValue").value.trim(),
     }];
   }
-  return state.bmRules;
+  return state.bmRules.map((r) => ({
+    ...r,
+    key: (r.key || "").trim(),
+    value: (r.value ?? "").trim(),
+  }));
 }
 
 function genRulesByService() {
@@ -366,15 +372,21 @@ function renderMetaSetRows() {
     </tr>`).join("") || '<tr><td colspan="3" style="color:var(--muted);text-align:center">点击「＋ 添加修改项」开始</td></tr>';
 }
 
-function collectMetaMode() {
+function collectMetaFilters() {
   const filters = state.bmMetaFilters
     .filter((f) => f.key.trim())
+    // 筛选值保留原样，便于定位已经带空格的异常值
     .map((f) => ({ key: f.key.trim(), mode: f.mode, value: f.mode === "exists" ? "" : f.value }));
+  if (filters.some((f) => f.mode !== "exists" && f.value === "")) throw new Error("筛选条件的 Meta Value 不能为空");
+  return filters;
+}
+
+function collectMetaMode() {
+  const filters = collectMetaFilters();
   const sets = state.bmMetaSets
     .filter((s) => s.key.trim())
-    .map((s) => ({ key: s.key.trim(), value: s.value }));
+    .map((s) => ({ key: s.key.trim(), value: (s.value ?? "").trim() }));
   if (!filters.length) throw new Error("请至少填写一个 Meta 筛选条件（Key 不能为空）");
-  if (filters.some((f) => f.mode !== "exists" && f.value === "")) throw new Error("筛选条件的 Meta Value 不能为空");
   if (!sets.length) throw new Error("请至少填写一项要修改的 Meta（Key 不能为空）");
   return {
     meta_filters: filters,
@@ -384,10 +396,21 @@ function collectMetaMode() {
   };
 }
 
+function collectTrimMode() {
+  return {
+    trim_existing: true,
+    meta_filters: collectMetaFilters(),
+    id_pattern: $("bmMetaIdPat").value.trim(),
+    service_pattern: $("bmMetaSvcPat").value.trim(),
+  };
+}
+
 function metaSummaryHtml(filters) {
-  return filters.map((f) =>
-    `<span class="mono">筛选 ${esc(f.filters.join(" 且 "))} → 设置 ${Object.entries(f.sets).map(([k, v]) => `${esc(k)}=${esc(v)}`).join("；")}（命中 ${f.matched}，待改 ${f.changes}）</span>`
-  ).join("");
+  return filters.map((f) => {
+    const sets = Object.entries(f.sets || {}).map(([k, v]) => `${esc(k)}=${esc(v)}`).join("；");
+    const action = [sets, f.trim_existing ? "清理首尾空格" : ""].filter(Boolean).join("；") || "无";
+    return `<span class="mono">筛选 ${esc((f.filters || []).join(" 且 ") || "全部")} → ${action}（命中 ${f.matched}，待改 ${f.changes}）</span>`;
+  }).join("");
 }
 
 function ruleSummaryHtml(rules) {
@@ -401,7 +424,9 @@ async function previewBatch() {
   $("bmPreview").disabled = true;
   $("bmPreview").textContent = "查询中…";
   try {
-    const payload = state.bmMode === "meta" ? collectMetaMode() : { rules: collectRules() };
+    const payload = state.bmMode === "meta"
+      ? (state.bmTrimMode ? collectTrimMode() : collectMetaMode())
+      : { rules: collectRules() };
     const d = await api("/api/services/batch-meta", "POST", {
       cluster: state.activeId, ...payload, dry_run: true,
     });
@@ -431,15 +456,20 @@ function executeBatch() {
   if (!state.preview || !state.preview.to_change) return;
   let payload;
   try {
-    payload = state.bmMode === "meta" ? collectMetaMode() : { rules: collectRules() };
+    payload = state.bmMode === "meta"
+      ? (state.bmTrimMode ? collectTrimMode() : collectMetaMode())
+      : { rules: collectRules() };
   } catch (e) { return toast(e.message, "err"); }
   const summaryHtml = state.preview.meta_mode
     ? metaSummaryHtml(state.preview.filters || [])
     : ruleSummaryHtml(state.preview.rules || []);
-  confirmDialog("确认批量修改 Meta",
+  const tip = state.bmTrimMode && !collectMetaFilters().length
+    ? "未填筛选条件，将扫描当前集群全部服务的 Meta 首尾空格。"
+    : "执行前会自动备份，不传 checks，原有健康检查保持不变。";
+  confirmDialog(state.bmTrimMode ? "确认清理 Meta 首尾空格" : "确认批量修改 Meta",
     `<p>将对 <b>${esc(activeCluster().name)}</b> 中 <b>${state.preview.matched}</b> 个服务应用以下修改：</p>
      <div class="result-box">${summaryHtml}</div>
-     <p style="color:var(--muted);font-size:11.5px">执行前会自动备份，不传 checks，原有健康检查保持不变。</p>`,
+     <p style="color:var(--muted);font-size:11.5px">${tip}</p>`,
     async () => {
       try {
         const d = await api("/api/services/batch-meta", "POST", {
@@ -534,6 +564,7 @@ document.addEventListener("click", (e) => {
   const delMf = e.target.closest("[data-del-mf]");
   if (delMf) {
     state.bmMetaFilters.splice(Number(delMf.dataset.delMf), 1);
+    state.bmTrimMode = false;
     renderMetaFilterRows();
     return;
   }
@@ -541,6 +572,7 @@ document.addEventListener("click", (e) => {
   const delMs = e.target.closest("[data-del-ms]");
   if (delMs) {
     state.bmMetaSets.splice(Number(delMs.dataset.delMs), 1);
+    state.bmTrimMode = false;
     renderMetaSetRows();
     return;
   }
@@ -684,27 +716,36 @@ $("bmRuleRows").addEventListener("input", (e) => {
 });
 $("bmAddFilter").onclick = () => {
   state.bmMetaFilters.push({ key: "", mode: "exact", value: "" });
+  state.bmTrimMode = false;
   renderMetaFilterRows();
 };
 $("bmAddSet").onclick = () => {
   state.bmMetaSets.push({ key: "", value: "" });
+  state.bmTrimMode = false;
   renderMetaSetRows();
+};
+$("bmTrimSpaces").onclick = () => {
+  state.bmTrimMode = true;
+  previewBatch();
 };
 $("bmFilterRows").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-mf]");
   if (!inp) return;
   state.bmMetaFilters[Number(inp.dataset.mf)][inp.dataset.field] = inp.value;
+  state.bmTrimMode = false;
 });
 $("bmFilterRows").addEventListener("change", (e) => {
   const inp = e.target.closest("[data-mf]");
   if (!inp || inp.dataset.field !== "mode") return;
   state.bmMetaFilters[Number(inp.dataset.mf)].mode = inp.value;
+  state.bmTrimMode = false;
   renderMetaFilterRows();
 });
 $("bmSetRows").addEventListener("input", (e) => {
   const inp = e.target.closest("[data-ms]");
   if (!inp) return;
   state.bmMetaSets[Number(inp.dataset.ms)][inp.dataset.field] = inp.value;
+  state.bmTrimMode = false;
 });
 $("bmPreview").onclick = previewBatch;
 $("bmExecute").onclick = executeBatch;
